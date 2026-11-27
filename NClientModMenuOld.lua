@@ -942,9 +942,8 @@ local function GetScreenSize(root)
     pcall(function()
         if root and root.GetPixelSize then
             local sz = root:GetPixelSize()
-            if sz then
-                sw = sz.width or sz.x or sw
-                sh = sz.height or sz.y or sh
+            if sz and sz.x and sz.y and sz.x > 0 and sz.y > 0 then
+                sw, sh = sz.x, sz.y
             end
         end
     end)
@@ -965,6 +964,7 @@ local function MakeDraggable(handle, target, onDrop)
             sy = (pos and pos.y) or 0
             moved = 0
             dragging = true
+            NClient_Dragging = true
             NClient_Dragged = false
             pcall(function()
                 local p1 = target:GetXPosition()
@@ -974,8 +974,8 @@ local function MakeDraggable(handle, target, onDrop)
                 if target.GetPixelSize then
                     local sz = target:GetPixelSize()
                     if sz then
-                        tw = sz.width or sz.x or 0
-                        th = sz.height or sz.y or 0
+                        tw = sz.x or 0
+                        th = sz.y or 0
                     end
                 end
             end)
@@ -1008,6 +1008,7 @@ local function MakeDraggable(handle, target, onDrop)
         local function finish()
             if not dragging then return end
             dragging = false
+            NClient_Dragging = false
             if onDrop then pcall(onDrop) end
             pcall(function()
                 if LuaTimer and LuaTimer.scheduleTimer then
@@ -1122,6 +1123,7 @@ local function StartTopWatch()
     if not (LuaTimer and LuaTimer.scheduleTimer) then return end
     pcall(function()
         NClient_TopWatch = LuaTimer:scheduleTimer(function()
+            if NClient_Dragging then return end
             if MenuVisible then RaiseWin(NClient_MenuPanel) end
             RaiseWin(NClient_ToggleBtn)
         end, 800, -1)
@@ -1208,9 +1210,11 @@ function EnsureMenuUI(forceRecreate)
             btn:SetLevel(1)
             btn:SetAlwaysOnTop(true)
 
-            BindClick(btn, function()
-                if NClient_Dragged then return end
-                ToggleMenu()
+            pcall(function()
+                btn:registerEvent('WindowClick', function()
+                    if NClient_Dragged then return end
+                    ToggleMenu()
+                end)
             end)
             MakeDraggable(btn, btn, function()
                 SaveWinPos(btn, PREF_BTN_X, PREF_BTN_Y)
@@ -1380,8 +1384,24 @@ function EnsureMenuUI(forceRecreate)
     StartTopWatch()
 end
 
-pcall(function()
-    EnsureMenuUI(true)
-    ShowMenu()
-    Toast('NCLIENT OLD v2 (raise fix)', 2000)
-end)
+local function NClientBootMenu()
+    pcall(function()
+        if _G.DeltaGO and _G.DeltaGO.isOpen and type(_G.DeltaGO.close) == 'function' then
+            _G.DeltaGO.close()
+        end
+    end)
+    local function doOpen()
+        pcall(function()
+            EnsureMenuUI(true)
+            ShowMenu()
+            Toast('NCLIENT OLD v3', 2000)
+        end)
+    end
+    local _, isMain = coroutine.running()
+    if isMain == false and LuaTimer and LuaTimer.scheduleTimer then
+        LuaTimer:scheduleTimer(doOpen, 180, 1)
+    else
+        doOpen()
+    end
+end
+NClientBootMenu()
