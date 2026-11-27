@@ -1070,11 +1070,11 @@ function ShowMenu()
                 pcall(function() root:AddChildWindow(NClient_MenuPanel) end)
             end
             NClient_MenuPanel:SetVisible(true)
-            NClient_MenuPanel:SetLevel(1)
-            NClient_MenuPanel:SetAlwaysOnTop(true)
         end)
     end
     MenuVisible = true
+    -- Dat MenuVisible TRUOC roi moi day len: watchdog chi day khi menu dang mo
+    RaiseMenu()
 end
 
 function HideMenu()
@@ -1092,6 +1092,84 @@ function ToggleMenu()
     else
         ShowMenu()
     end
+end
+
+-- ============================================================================
+-- RAISE TO TOP  (fix "menu hien nhung dong bang" khi chay qua Delta Go)
+--   Mod in-game duoc tao luc boot (TRUOC khi HUD dung) nen nam san tren cung.
+--   Chay qua executor thi panel tao SAU khi HUD da xong -> lop touch cua game
+--   (vung xoay camera full-screen) nam TREN panel => panel nhin thay nhung moi
+--   cu cham bi game nuot, khong bam/keo duoc.
+--   MoveFront = dua window len DAU danh sach ve (khac SetLevel). Phai lam lai
+--   dinh ky vi engine chen window khac len bat cu luc nao.
+-- ============================================================================
+NClient_TopWatch = NClient_TopWatch or nil
+
+local function RaiseWin(w)
+    if not w then return end
+    pcall(function() w:MoveFront() end)
+    pcall(function() w:SetAlwaysOnTop(true) end)
+    pcall(function() w:SetLevel(1) end)
+end
+
+function RaiseMenu()
+    if NClient_MenuPanel then RaiseWin(NClient_MenuPanel) end
+    if NClient_ToggleBtn then RaiseWin(NClient_ToggleBtn) end
+end
+
+local function StartTopWatch()
+    if NClient_TopWatch then return end
+    if not (LuaTimer and LuaTimer.scheduleTimer) then return end
+    pcall(function()
+        NClient_TopWatch = LuaTimer:scheduleTimer(function()
+            if MenuVisible then RaiseWin(NClient_MenuPanel) end
+            RaiseWin(NClient_ToggleBtn)
+        end, 800, -1)
+    end)
+end
+
+-- ============================================================================
+-- HELPER: BIND CLICK (co fallback WindowTouchUp)
+--   Engine ban 'WindowClick'. Mot so executor/context chi ban TouchUp =>
+--   nut bam khong an du window da touchable. Fallback chi bat khi window DO
+--   chua tung ban WindowClick, va delay 120ms de huy neu Click toi sau
+--   (tranh an 2 lan: bat/tat lien tuc = tuong nhu khong an gi).
+-- ============================================================================
+local function BindClick(win, fn)
+    if not win or type(fn) ~= 'function' then return end
+    local clickSeen = false
+    local pending = nil
+
+    local function cancelPending()
+        if pending and LuaTimer and LuaTimer.cancel then
+            pcall(function() LuaTimer:cancel(pending) end)
+        end
+        pending = nil
+    end
+
+    pcall(function()
+        win:registerEvent('WindowClick', function()
+            clickSeen = true
+            cancelPending()
+            pcall(fn)
+        end)
+    end)
+
+    pcall(function()
+        win:registerEvent('WindowTouchUp', function()
+            if clickSeen or NClient_Dragged then return end
+            if not (LuaTimer and LuaTimer.scheduleTimer) then
+                pcall(fn)
+                return
+            end
+            cancelPending()
+            pending = LuaTimer:scheduleTimer(function()
+                pending = nil
+                if clickSeen then return end
+                pcall(fn)
+            end, 120, 1)
+        end)
+    end)
 end
 
 -- ============================================================================
@@ -1130,11 +1208,9 @@ function EnsureMenuUI(forceRecreate)
             btn:SetLevel(1)
             btn:SetAlwaysOnTop(true)
 
-            pcall(function()
-                btn:registerEvent('WindowClick', function()
-                    if NClient_Dragged then return end
-                    ToggleMenu()
-                end)
+            BindClick(btn, function()
+                if NClient_Dragged then return end
+                ToggleMenu()
             end)
             MakeDraggable(btn, btn, function()
                 SaveWinPos(btn, PREF_BTN_X, PREF_BTN_Y)
@@ -1205,9 +1281,7 @@ function EnsureMenuUI(forceRecreate)
             closeBtn:SetTextHorzAlign(HorizontalAlignment.Center)
             closeBtn:SetTextVertAlign(VerticalAlignment.Center)
             closeBtn:SetTouchable(true)
-            pcall(function()
-                closeBtn:registerEvent('WindowClick', function() HideMenu() end)
-            end)
+            BindClick(closeBtn, function() HideMenu() end)
             panel:AddChildWindow(closeBtn)
 
             -- -----------------------------------------------------------
@@ -1248,9 +1322,7 @@ function EnsureMenuUI(forceRecreate)
                 fBtn:SetTouchable(true)
 
                 local actionFunc = feat.action
-                pcall(function()
-                    fBtn:registerEvent('WindowClick', function() actionFunc() end)
-                end)
+                BindClick(fBtn, actionFunc)
 
                 panel:AddChildWindow(fBtn)
                 NClient_BtnWidgets[feat.label] = fBtn
@@ -1288,9 +1360,7 @@ function EnsureMenuUI(forceRecreate)
                 tb:SetTouchable(true)
 
                 local nm = tname
-                pcall(function()
-                    tb:registerEvent('WindowClick', function() ApplyTab(nm) end)
-                end)
+                BindClick(tb, function() ApplyTab(nm) end)
 
                 panel:AddChildWindow(tb)
                 NClient_TabButtons[nm] = tb
@@ -1305,6 +1375,13 @@ function EnsureMenuUI(forceRecreate)
 
         NClient_MenuPanel = panel
     end)
+    -- ⛔ NGOAI pcall: build loi giua duong van phai day menu len tren + bat watchdog
+    RaiseMenu()
+    StartTopWatch()
 end
 
-pcall(function() EnsureMenuUI(true); ShowMenu() end)
+pcall(function()
+    EnsureMenuUI(true)
+    ShowMenu()
+    Toast('NCLIENT OLD v2 (raise fix)', 2000)
+end)
