@@ -863,10 +863,10 @@ local BTN_GAP_Y = 10
 local BTN_X0 = 10
 local BTN_Y0 = TITLE_H + 12
 
-local PREF_BTN_X = 'NClient_Btn_X'
-local PREF_BTN_Y = 'NClient_Btn_Y'
-local PREF_PANEL_X = 'NClient_Panel_X'
-local PREF_PANEL_Y = 'NClient_Panel_Y'
+local PREF_BTN_X = 'NClient_Btn_X2'
+local PREF_BTN_Y = 'NClient_Btn_Y2'
+local PREF_PANEL_X = 'NClient_Panel_X2'
+local PREF_PANEL_Y = 'NClient_Panel_Y2'
 
 NClient_ActiveTab = NClient_ActiveTab or 'MOVE'
 NClient_TabButtons = NClient_TabButtons or {}
@@ -937,52 +937,78 @@ local function LoadWinPos(win, kx, ky)
     return ok
 end
 
--- Make a window draggable. handle = window that receives touch, target = window that moves
--- Dung DELTA thay vi offset tuyet doi: toa do touch tren window con co the la local,
--- dung offset se bi nhay. Delta dung duoc voi ca 2 he toa do.
+local function GetScreenSize(root)
+    local sw, sh = 960, 540
+    pcall(function()
+        if root and root.GetPixelSize then
+            local sz = root:GetPixelSize()
+            if sz then
+                sw = sz.width or sz.x or sw
+                sh = sz.height or sz.y or sh
+            end
+        end
+    end)
+    return sw, sh
+end
+
 local function MakeDraggable(handle, target, onDrop)
     if not handle then return end
     if not target then target = handle end
     local dragging = false
-    local lastX, lastY = 0, 0
+    local sx, sy, ox, oy = 0, 0, 0, 0
+    local tw, th = 0, 0
     local moved = 0
     pcall(function()
-        handle:registerEvent(EV_DOWN, function(args)
+        handle:registerEvent('WindowTouchDown', function(args)
             local pos = args and args.position
-            if not pos then return end
-            lastX = pos.x or 0
-            lastY = pos.y or 0
+            sx = (pos and pos.x) or 0
+            sy = (pos and pos.y) or 0
             moved = 0
             dragging = true
             NClient_Dragged = false
+            pcall(function()
+                local p1 = target:GetXPosition()
+                local p2 = target:GetYPosition()
+                ox = (p1 and p1[2]) or 0
+                oy = (p2 and p2[2]) or 0
+                if target.GetPixelSize then
+                    local sz = target:GetPixelSize()
+                    if sz then
+                        tw = sz.width or sz.x or 0
+                        th = sz.height or sz.y or 0
+                    end
+                end
+            end)
         end)
-        handle:registerEvent(EV_MOVE, function(args)
+        handle:registerEvent('WindowTouchMove', function(args)
+            if not dragging then return end
             local pos = args and args.position
-            if not pos or not dragging then return end
-            local cx = pos.x or 0
-            local cy = pos.y or 0
-            local dx = cx - lastX
-            local dy = cy - lastY
-            lastX, lastY = cx, cy
-            moved = moved + math.abs(dx) + math.abs(dy)
+            if not pos then return end
+            local dx = (pos.x or 0) - sx
+            local dy = (pos.y or 0) - sy
+            local d = math.abs(dx) + math.abs(dy)
+            if d > moved then moved = d end
             if moved > 8 then NClient_Dragged = true end
             pcall(function()
-                local px, py = 0, 0
-                local p1 = target:GetXPosition()
-                if p1 then px = p1[2] or 0 end
-                local p2 = target:GetYPosition()
-                if p2 then py = p2[2] or 0 end
+                local sw, sh = GetScreenSize(GetUIRoot())
+                local maxX = (tw > 0) and math.max(8, sw - tw - 4) or (sw - 40)
+                local maxY = (th > 0) and math.max(8, sh - th - 4) or (sh - 40)
+                local nx = math.max(4, math.min(maxX, math.floor(ox + dx)))
+                local ny = math.max(4, math.min(maxY, math.floor(oy + dy)))
                 target:SetHorizontalAlignment(HorizontalAlignment.Left)
                 target:SetVerticalAlignment(VerticalAlignment.Top)
-                target:SetXPosition({ 0, math.max(0, px + dx) })
-                target:SetYPosition({ 0, math.max(0, py + dy) })
+                if tw > 0 and th > 0 then
+                    target:SetArea({ 0, nx }, { 0, ny }, { 0, tw }, { 0, th })
+                else
+                    target:SetXPosition({ 0, nx })
+                    target:SetYPosition({ 0, ny })
+                end
             end)
         end)
         local function finish()
             if not dragging then return end
             dragging = false
             if onDrop then pcall(onDrop) end
-            -- xoa co "vua keo" sau 350ms de khong an mat click that tiep theo
             pcall(function()
                 if LuaTimer and LuaTimer.scheduleTimer then
                     LuaTimer:scheduleTimer(function() NClient_Dragged = false end, 350, 1)
@@ -991,8 +1017,8 @@ local function MakeDraggable(handle, target, onDrop)
                 end
             end)
         end
-        handle:registerEvent(EV_UP, finish)
-        handle:registerEvent(EV_END, finish)
+        handle:registerEvent('WindowTouchUp', finish)
+        handle:registerEvent('WindowDragEnd', finish)
     end)
 end
 
@@ -1032,6 +1058,11 @@ end
 -- SHOW / HIDE / TOGGLE
 -- ============================================================================
 function ShowMenu()
+    pcall(function()
+        if _G.DeltaGO and _G.DeltaGO.isOpen and type(_G.DeltaGO.close) == 'function' then
+            _G.DeltaGO.close()
+        end
+    end)
     if NClient_MenuPanel then
         pcall(function()
             local root = GetUIRoot()
@@ -1039,6 +1070,7 @@ function ShowMenu()
                 pcall(function() root:AddChildWindow(NClient_MenuPanel) end)
             end
             NClient_MenuPanel:SetVisible(true)
+            NClient_MenuPanel:SetLevel(1)
             NClient_MenuPanel:SetAlwaysOnTop(true)
         end)
     end
@@ -1084,17 +1116,19 @@ function EnsureMenuUI(forceRecreate)
         end
 
         if not btn then
+            local sw, sh = GetScreenSize(root)
+            local bx = math.max(8, math.floor((sw - 75) / 2))
             btn = GUIManager:createGUIWindow(GUIType.StaticText, 'NClientToggleBtn')
             if not btn then return end
-            btn:SetArea({ 0, 180 }, { 0, 110 }, { 0, 75 }, { 0, 36 })
+            btn:SetArea({ 0, bx }, { 0, 16 }, { 0, 75 }, { 0, 36 })
             btn:SetBackgroundColor({ 0.85, 0.2, 0.2, 0.95 })
             btn:SetTextColor({ 1, 1, 1, 1 })
             btn:SetText('[MENU]')
             btn:SetTextHorzAlign(HorizontalAlignment.Center)
             btn:SetTextVertAlign(VerticalAlignment.Center)
             btn:SetTouchable(true)
+            btn:SetLevel(1)
             btn:SetAlwaysOnTop(true)
-            btn:SetLevel(99)
 
             pcall(function()
                 btn:registerEvent('WindowClick', function()
@@ -1125,12 +1159,15 @@ function EnsureMenuUI(forceRecreate)
         end
 
         if not panel then
+            local sw, sh = GetScreenSize(root)
+            local px = math.max(20, math.floor((sw - PANEL_W) / 2))
+            local py = math.max(20, math.floor((sh - PANEL_H) / 2))
             panel = GUIManager:createGUIWindow(GUIType.StaticText, 'NClientMenuPanel')
             if not panel then return end
-            panel:SetArea({ 0, 40 }, { 0, 90 }, { 0, PANEL_W }, { 0, PANEL_H })
+            panel:SetArea({ 0, px }, { 0, py }, { 0, PANEL_W }, { 0, PANEL_H })
             panel:SetBackgroundColor({ 0.08, 0.09, 0.14, 0.97 })
+            panel:SetLevel(1)
             panel:SetAlwaysOnTop(true)
-            panel:SetLevel(100)
             panel:SetTouchable(true)
 
             NClient_TabButtons = {}
