@@ -1269,3 +1269,5 @@ function EnsureMenuUI(forceRecreate)
         NClient_MenuPanel = panel
     end)
 end
+
+pcall(function() EnsureMenuUI(true); ShowMenu() end)
